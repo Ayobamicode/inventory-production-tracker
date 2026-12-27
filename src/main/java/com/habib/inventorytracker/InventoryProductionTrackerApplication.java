@@ -326,25 +326,33 @@ public class InventoryProductionTrackerApplication {
                 inventoryMap.put(inventoryItem.getItemName(), inventoryItem);
             }
 
+            if (order.getQuantity() == null || order.getQuantity() <= 0) {
+                throw new IllegalArgumentException("Order quantity must be positive.");
+            }
+
+            Map<String, Long> requiredByItem = new HashMap<>();
             for (BillOfMaterial bomItem : bomItems) {
-                InventoryItem inventoryItem = inventoryMap.get(bomItem.getInventoryItemName());
-
-                if (inventoryItem == null) {
-                    throw new RuntimeException("Inventory item not found: " + bomItem.getInventoryItemName());
+                if (bomItem.getQuantityRequired() == null || bomItem.getQuantityRequired() <= 0) {
+                    throw new IllegalArgumentException("BOM quantity must be positive.");
                 }
+                long requiredQuantity = (long) bomItem.getQuantityRequired() * order.getQuantity();
+                requiredByItem.merge(bomItem.getInventoryItemName(), requiredQuantity, Math::addExact);
+            }
 
-                int requiredQuantity = bomItem.getQuantityRequired() * order.getQuantity();
+            for (Map.Entry<String, Long> entry : requiredByItem.entrySet()) {
+                InventoryItem inventoryItem = inventoryMap.get(entry.getKey());
+                if (inventoryItem == null) {
+                    throw new RuntimeException("Inventory item not found: " + entry.getKey());
+                }
                 Integer currentQuantity = inventoryItem.getQuantity();
-
-                if (currentQuantity == null || currentQuantity < requiredQuantity) {
-                    throw new RuntimeException("Not enough inventory for " + bomItem.getInventoryItemName());
+                if (currentQuantity == null || currentQuantity < entry.getValue()) {
+                    throw new RuntimeException("Not enough inventory for " + entry.getKey());
                 }
             }
 
-            for (BillOfMaterial bomItem : bomItems) {
-                InventoryItem inventoryItem = inventoryMap.get(bomItem.getInventoryItemName());
-                int requiredQuantity = bomItem.getQuantityRequired() * order.getQuantity();
-                inventoryItem.setQuantity(inventoryItem.getQuantity() - requiredQuantity);
+            for (Map.Entry<String, Long> entry : requiredByItem.entrySet()) {
+                InventoryItem inventoryItem = inventoryMap.get(entry.getKey());
+                inventoryItem.setQuantity(inventoryItem.getQuantity() - Math.toIntExact(entry.getValue()));
                 InventoryItem savedInventoryItem = inventoryRepository.save(inventoryItem);
                 notificationService.createLowStockNotificationsIfNeeded(savedInventoryItem);
             }
